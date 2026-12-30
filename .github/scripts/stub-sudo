@@ -1,0 +1,4 @@
+#!/bin/bash
+# Runs the command directly: the build container is already root.
+if [ "${1:-}" = "-n" ]; then shift; fi
+exec "$@"

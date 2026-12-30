@@ -1,0 +1,56 @@
+name: Rebuild keyex EIFs
+
+on:
+  push:
+    branches:
+      - build/v7-pcr0
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build oracle and pontifex EIFs on AL2023 nitro-cli
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          chmod 777 out
+          docker run -d --name al2023 --privileged \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD":/work -w /work \
+            amazonlinux:2023 sleep 10800
+          docker exec al2023 bash -lc '
+            set -euo pipefail
+            dnf install -y -q aws-nitro-enclaves-cli aws-nitro-enclaves-cli-devel docker jq git
+            rpm -q aws-nitro-enclaves-cli aws-nitro-enclaves-cli-devel
+            install -m 0755 .github/scripts/stub-sudo /usr/local/bin/sudo
+            install -m 0755 .github/scripts/stub-aws /usr/local/bin/aws
+            export EIF_BUCKET=local-bucket
+            export EIF_CONFIG=host/eif-config/robinhood-mainnet.env
+            export COMMIT=c310b53
+            host/build-eif.sh
+          ' 2>&1 | tee out/build.log
+          echo "=== outputs ==="
+          ls -la out
+          for f in out/*.pcrs.json out/*.pin.json; do
+            if [ -f "$f" ]; then echo "--- $f"; cat "$f"; echo; fi
+          done
+          echo "=== live targets ==="
+          echo "oracle   PCR0 2e662cae9e5360ccf81fded3746735599705c7d475f4ab577d9ecec052050c189a3a6708462633e2b082613586e1d108"
+          echo "oracle   PCR1 4b4d5b3661b3efc12920900c80e126e4ce783c522de6c02a2a5bf7af3a2b9327b86776f188e4be1c1c404a129dbda493"
+          echo "oracle   PCR2 bc1fb3a07287a662f3e582de4948ea1185cd195223850565e962097a6e4f960e0a46446d54523578e159e003914cd16e"
+          echo "pontifex PCR0 37f03126b373d369a78a1bf6b4c47c15d0f35dc5a6686e0ccd08416ddbb65637cc237645a03b0d02e0ca6f5f9ffd3f9e"
+
+      - name: Upload EIFs and measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eif-v7-pcr0
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7
